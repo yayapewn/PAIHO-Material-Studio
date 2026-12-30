@@ -12,9 +12,12 @@ def render(engine, data):
         root=Path(tmp)
         src=root/'input.sbsar'
         src.write_bytes(data)
-        subprocess.run([str(engine),'render','--inputs',str(src),'--output-path',tmp,
+        result=subprocess.run([str(engine),'render','--inputs',str(src),'--output-path',tmp,
                         '--output-name','{outputNodeName}','--output-format','png'],
-                       cwd=tmp, timeout=150, check=True, stdin=subprocess.DEVNULL)
+                       cwd=tmp, timeout=150, check=False, stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        if result.returncode:
+            log=result.stdout.decode("utf-8","replace").strip()
+            raise ValueError("Adobe 運算失敗 ("+str(result.returncode)+") "+log[-320:])
         aliases={'BASE':['basecolor','diffuse','base'],'ROUGH':['roughness','specularroughness','rough'],
                  'MTL':['metallic','metalness','basemetalness','mtl'],'NRM':['normal','normalgl','normaldx','nrm'],
                  'ALPHA':['opacity','alpha','geometryopacity'],'DISP':['height','displacement','disp']}
@@ -23,10 +26,10 @@ def render(engine, data):
             if p.is_symlink():continue
             name=re.sub('[^a-z0-9]','',p.stem.lower())
             for k,patterns in aliases.items():
-                if any(name.endswith(x) for x in patterns):
+                if name in patterns or (not any(v in name for v in ('coat','fuzz','transmission','subsurface','thinfilm')) and any(re.search(r'[_ .-]'+x+'$',p.stem.lower()) for x in patterns)):
                     if k in found:raise ValueError('偵測到重複通道，請改用單一材質。')
                     found[k]=p
-        if 'BASE' not in found:raise ValueError('缺少 BaseColor 輸出，請檢查 Designer 的輸出識別碼。')
+        if 'BASE' not in found:raise ValueError('未找到 BaseColor。請檢查 Designer 輸出識別碼。')
         if sum(p.stat().st_size for p in found.values())>256*1024**2:raise ValueError('請降低輸出解析度。')
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,'w') as z:
@@ -54,6 +57,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<=256*1024**2:return self.reply(413,b'Limit: 256 MB')
             self.reply(200,render(self.server.engine,self.rfile.read(n)),'application/zip')
         except ValueError as e:self.reply(422,str(e).encode())
+        except subprocess.TimeoutExpired:self.reply(504,'運算超過 150 秒。請先降低 Designer 的輸出尺寸。'.encode())
         except (OSError,subprocess.SubprocessError):self.reply(422,'Adobe 引擎運算失敗，請確認版本與授權。'.encode())
 
 if __name__=='__main__':
@@ -61,6 +65,12 @@ if __name__=='__main__':
     Tk().withdraw()
     path=Path(filedialog.askopenfilename(title='選擇已安裝的 Adobe sbsrender.exe'))
     if path.name.lower() not in ('sbsrender.exe','sbsrender') or not path.is_file():raise SystemExit('需要 Adobe sbsrender')
+    check=subprocess.run([str(path.resolve()),'render','--help'],capture_output=True,timeout=20)
+    helptext=check.stdout+check.stderr
+    if not all(key in helptext for key in (b'--inputs',b'--output-path',b'--output-name',b'--output-format')):
+        from tkinter.messagebox import showerror
+        showerror('PAIHO','找不到必要的 Adobe render 參數，請確認 sbsrender 版本。')
+        raise SystemExit(1)
     page=Path(__file__).with_name('studio.html').read_bytes()
     with HTTPServer(('127.0.0.1',0),Handler) as server:
         server.engine=path.resolve()
