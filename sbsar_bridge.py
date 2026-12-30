@@ -18,7 +18,7 @@ def render(engine, data):
         if result.returncode:
             log=result.stdout.decode("utf-8","replace").strip()
             raise ValueError("Adobe 運算失敗 ("+str(result.returncode)+") "+log[-320:])
-        aliases={'BASE':['basecolor','diffuse','base'],'ROUGH':['roughness','specularroughness','rough'],
+        aliases={'FILM':['thinfilmweight','iridescenceweight'],'FILMTHICK':['thinfilmthickness','iridescencethickness'],'COAT':['coatweight'],'FUZZ':['fuzzweight'],'BASE':['basecolor','diffuse','base'],'ROUGH':['roughness','specularroughness','rough'],
                  'MTL':['metallic','metalness','basemetalness','mtl'],'NRM':['normal','normalgl','normaldx','nrm'],
                  'ALPHA':['opacity','alpha','geometryopacity'],'DISP':['height','displacement','disp']}
         found={}
@@ -26,7 +26,7 @@ def render(engine, data):
             if p.is_symlink():continue
             name=re.sub('[^a-z0-9]','',p.stem.lower())
             for k,patterns in aliases.items():
-                if name in patterns or (not any(v in name for v in ('coat','fuzz','transmission','subsurface','thinfilm')) and any(re.search(r'[_ .-]'+x+'$',p.stem.lower()) for x in patterns)):
+                if name in patterns or any(re.search(r'[_ .-]' + r'[_ .-]*'.join(x)+'$',p.stem.lower()) for x in patterns if len(x)>8 and not x in ('roughness','metalness')) or (not any(v in name for v in ('coat','fuzz','transmission','subsurface','thinfilm')) and any(re.search(r'[_ .-]'+x+'$',p.stem.lower()) for x in patterns)):
                     if k in found:raise ValueError('偵測到重複通道，請改用單一材質。')
                     found[k]=p
         if 'BASE' not in found:raise ValueError('未找到 BaseColor。請檢查 Designer 輸出識別碼。')
